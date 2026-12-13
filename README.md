@@ -10,7 +10,9 @@ Modern customtkinter GUI for the Piper text-to-speech player.
 
 Uses your existing `piper` binary and paplay/aplay/ffplay/mpv.
 Overrides: `PIPER_BIN=/path/to/piper`, `TTS_VOICES_DIR=/path/to/Voices`.
-Chunk sizes, prefetch, default voice and save folder are in `config.py`.
+Chunk sizes, prefetch, default voice, save folder and `SEEK_REWIND` are in `config.py`.
+
+Speed slider: works while playing or paused and keeps your place in the current part.
 
 ## Layout
     main.py        entry point

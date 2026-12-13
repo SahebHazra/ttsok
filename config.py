@@ -12,3 +12,7 @@ SAVE_ROOT = HOME / "Music" / "ttsok"
 FIRST_CHUNK_WORDS = 40    # small first chunk -> audio starts quickly
 CHUNK_WORDS = 120         # later chunks are bigger -> more natural flow
 PREFETCH = 2              # chunks generated ahead of the one playing
+
+# When the speed changes mid-part, resume this many seconds *before* the measured spot.
+# (Players start/buffer slightly late, so a tiny overlap is better than skipping a word.)
+SEEK_REWIND = 0.25

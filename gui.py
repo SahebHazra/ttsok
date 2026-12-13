@@ -207,9 +207,12 @@ class App(ctk.CTk):
         self._speed_job = None
         if not self.session:
             return
-        self.session.set_speed(round(self.speed.get(), 2))
-        if self.mode == "playing" and self.player:               # hear it now: restart this part
-            self.player.play(self.player.index)
+        spd = round(self.speed.get(), 2)
+        self.session.set_speed(spd)
+        if self.mode in ("playing", "paused") and self.player:
+            self.player.retune()                                 # same spot, new speed
+            if self.mode == "paused":
+                self.status.configure(text=f"Paused - speed {spd:.2f}x, press Resume")
 
     def _update_count(self):
         self.count_lbl.configure(text=f"{len(self.text.get('1.0', 'end').split())} words")

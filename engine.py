@@ -3,10 +3,12 @@
 One worker thread stays `prefetch` chunks ahead of playback.
 """
 import hashlib
+import itertools
 import os
 import shutil
 import subprocess
 import threading
+import wave
 from pathlib import Path
 
 import speedfx
@@ -70,6 +72,8 @@ class Session:
         self.speed = round(speed, 2) if speedfx.AVAILABLE else 1.0
         self.prefetch = prefetch
         cache_dir = Path(cache_dir)
+        self.cache_dir = cache_dir
+        self._tails = itertools.count()
         self.paths = [      # raw (normal speed) audio, cached by voice + text only
             cache_dir / (hashlib.sha1(f"{model}|{c}".encode()).hexdigest()[:20] + ".wav")
             for c in chunks
@@ -108,15 +112,35 @@ class Session:
         return raw.with_name(f"{raw.stem}.x{spd:.2f}.wav")
 
     def wait_playable(self, i, abort=lambda: False):
-        """Block until chunk i is playable at the current speed. None = failed/aborted."""
+        """Block until chunk i is playable at the current speed.
+        Returns (path, speed), or (None, None) if failed/aborted."""
         with self._cond:
             while True:
                 if self._closed or abort() or self.failed[i]:
-                    return None
+                    return None, None
                 p = self.play_path(i)
                 if self.ready[i] and _valid(p):
-                    return p
+                    return p, self.speed
                 self._cond.wait(0.15)
+
+    def make_tail(self, path, speed, raw_pos):
+        """Copy of `path` starting at `raw_pos` seconds of the ORIGINAL audio.
+        None = (almost) nothing left. Lets any player 'seek' without seek support."""
+        try:
+            with wave.open(str(path), "rb") as r:
+                sr, n, params = r.getframerate(), r.getnframes(), r.getparams()
+                skip = int(raw_pos / speed * sr)
+                if skip >= n - sr // 20:
+                    return None
+                r.setpos(skip)
+                data = r.readframes(n - skip)
+        except Exception:
+            return path                                    # fall back: play the whole part
+        out = self.cache_dir / f"tail-{next(self._tails)}.wav"
+        with wave.open(str(out), "wb") as w:
+            w.setparams(params)
+            w.writeframes(data)
+        return out
 
     def ensure_all(self, abort=lambda: False):
         """Generate every remaining chunk at the current speed (used before saving)."""
