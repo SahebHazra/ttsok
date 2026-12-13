@@ -1,22 +1,22 @@
 # TTS OK (Python)
 
-Python + Tkinter rewrite of the Bash/zenity Piper player.
+Modern customtkinter GUI for the Piper text-to-speech player.
 
 ## Setup
     sudo apt install python3-tk xclip      # xclip optional (selection support)
+    pip install -r requirements.txt        # customtkinter
     python3 main.py
-    python3 main.py --selection            # read current selection immediately
+    python3 main.py --selection            # read the current selection immediately (hotkey friendly)
 
-No pip packages needed. Uses the existing `piper` binary and paplay/aplay/ffplay/mpv.
-
+Uses your existing `piper` binary and paplay/aplay/ffplay/mpv.
 Overrides: `PIPER_BIN=/path/to/piper`, `TTS_VOICES_DIR=/path/to/Voices`.
-Other settings (chunk sizes, prefetch, save folder) are in `config.py`.
+Chunk sizes, prefetch, default voice and save folder are in `config.py`.
 
 ## Layout
     main.py        entry point
     config.py      settings
-    text_utils.py  cleaning + sentence-aware chunking
+    gui.py         customtkinter window
     engine.py      Piper synthesis, background prefetch, cache
-    player.py      playback, pause/resume, next/prev
+    player.py      playback, pause/resume, prev/next
+    text_utils.py  cleaning + sentence-aware chunking
     storage.py     merged WAV + README saving
-    gui.py         Tkinter window
