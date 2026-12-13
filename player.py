@@ -87,17 +87,17 @@ class Player:
                 self.index = idx
             s.set_cursor(idx)
             self.on_event("chunk", idx)
-            ok = s.wait_ready(idx, self._interrupted)
+            path = s.wait_playable(idx, self._interrupted)
             with self._lock:
                 if self._interrupted():
                     continue
-                if ok:
-                    self._proc = subprocess.Popen(
-                        [*self.cmd, str(s.paths[idx])],
+                proc = None
+                if path is not None:
+                    proc = self._proc = subprocess.Popen(
+                        [*self.cmd, str(path)],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     if self.paused:
                         self._signal_locked(signal.SIGSTOP)
-                proc = self._proc if ok else None
             if proc is None:
                 self.on_event("error", idx)       # failed chunk: skip it
                 idx += 1

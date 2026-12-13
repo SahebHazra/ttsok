@@ -13,8 +13,9 @@ def merge_wavs(paths, out):
 
 
 def save_session(session, root):
-    parts = [(i, session.chunks[i], session.paths[i])
-             for i in range(len(session.chunks)) if session.ready[i]]
+    parts = [(i, session.chunks[i], session.play_path(i))
+             for i in range(len(session.chunks))
+             if session.ready[i] and session.play_path(i).exists()]
     if not parts:
         return None
     now = datetime.now()

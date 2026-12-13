@@ -1,9 +1,15 @@
-"""Piper synthesis: one worker thread generates chunks ahead of playback."""
+"""Piper synthesis (always normal speed) + per-speed stretched copies.
+
+One worker thread stays `prefetch` chunks ahead of playback.
+"""
 import hashlib
 import os
+import shutil
 import subprocess
 import threading
 from pathlib import Path
+
+import speedfx
 
 MIN_WAV = 44  # bytes of a bare WAV header
 
@@ -22,11 +28,9 @@ class Synthesizer:
         self._procs = set()
         self._killed = False
 
-    def synth(self, text, model, speed, out: Path) -> bool:
+    def synth(self, text, model, out: Path) -> bool:
         tmp = out.with_name(out.stem + ".part.wav")   # never leave half-written files
         cmd = [self.piper, "-m", str(model), "--output_file", str(tmp)]
-        if abs(speed - 1.0) > 0.01:
-            cmd += ["--length_scale", f"{1.0 / speed:.3f}"]
         with self._lock:
             if self._killed:
                 return False
@@ -58,19 +62,19 @@ class Synthesizer:
 
 
 class Session:
-    """A list of chunks + background generation that stays `prefetch` ahead."""
+    """Chunks + background generation. `speed` can be changed at any time."""
 
     def __init__(self, chunks, model, speed, cache_dir, piper_bin, prefetch=2):
         self.chunks = chunks
         self.model = Path(model)
-        self.speed = speed
+        self.speed = round(speed, 2) if speedfx.AVAILABLE else 1.0
         self.prefetch = prefetch
         cache_dir = Path(cache_dir)
-        self.paths = [
-            cache_dir / (hashlib.sha1(f"{model}|{speed:.3f}|{c}".encode()).hexdigest()[:20] + ".wav")
+        self.paths = [      # raw (normal speed) audio, cached by voice + text only
+            cache_dir / (hashlib.sha1(f"{model}|{c}".encode()).hexdigest()[:20] + ".wav")
             for c in chunks
         ]
-        self.ready = [_valid(p) for p in self.paths]   # cache hit = instant replay
+        self.ready = [_valid(p) for p in self.paths]
         self.failed = [False] * len(chunks)
         self._synth = Synthesizer(piper_bin)
         self._cond = threading.Condition()
@@ -79,6 +83,7 @@ class Session:
         self._closed = False
         self._thread = threading.Thread(target=self._run, daemon=True)
 
+    # ---- public ----------------------------------------------------------
     def start(self):
         self._thread.start()
 
@@ -87,19 +92,39 @@ class Session:
             self._cursor = i
             self._cond.notify_all()
 
-    def wait_ready(self, i, abort=lambda: False) -> bool:
+    def set_speed(self, speed):
+        if not speedfx.AVAILABLE:
+            return
         with self._cond:
-            while not (self.ready[i] or self.failed[i] or self._closed or abort()):
+            self.speed = round(speed, 2)
+            self._cond.notify_all()
+
+    def play_path(self, i, speed=None) -> Path:
+        """File the player should play for chunk i at the given (default: current) speed."""
+        spd = self.speed if speed is None else speed
+        raw = self.paths[i]
+        if abs(spd - 1.0) < 0.01:
+            return raw
+        return raw.with_name(f"{raw.stem}.x{spd:.2f}.wav")
+
+    def wait_playable(self, i, abort=lambda: False):
+        """Block until chunk i is playable at the current speed. None = failed/aborted."""
+        with self._cond:
+            while True:
+                if self._closed or abort() or self.failed[i]:
+                    return None
+                p = self.play_path(i)
+                if self.ready[i] and _valid(p):
+                    return p
                 self._cond.wait(0.15)
-            return self.ready[i]
 
     def ensure_all(self, abort=lambda: False):
-        """Generate every remaining chunk (used before saving)."""
+        """Generate every remaining chunk at the current speed (used before saving)."""
         with self._cond:
             self._all = True
             self._cond.notify_all()
             while not (self._closed or abort() or
-                       all(r or f for r, f in zip(self.ready, self.failed))):
+                       all(self._done(i) for i in range(len(self.chunks)))):
                 self._cond.wait(0.2)
 
     def close(self):
@@ -108,11 +133,15 @@ class Session:
             self._cond.notify_all()
         self._synth.kill()
 
+    # ---- worker ----------------------------------------------------------
+    def _done(self, i):
+        return self.failed[i] or (self.ready[i] and _valid(self.play_path(i)))
+
     def _next_needed(self):
         lo = 0 if self._all else self._cursor
         hi = len(self.chunks) if self._all else min(len(self.chunks), self._cursor + self.prefetch + 1)
         for i in range(lo, hi):
-            if not self.ready[i] and not self.failed[i]:
+            if not self._done(i):
                 return i
         return None
 
@@ -127,8 +156,21 @@ class Session:
                     self._cond.wait()
                 if self._closed:
                     return
-            path = self.paths[i]
-            ok = _valid(path) or self._synth.synth(self.chunks[i], self.model, self.speed, path)
+                speed = self.speed
+            raw = self.paths[i]
+            try:
+                ok = self.ready[i] or _valid(raw) or self._synth.synth(self.chunks[i], self.model, raw)
+                if ok:
+                    dst = self.play_path(i, speed)
+                    if dst != raw and not _valid(dst):
+                        try:
+                            speedfx.stretch_wav(raw, dst, speed)
+                        except Exception:                  # fall back to normal speed audio
+                            tmp = dst.with_name(dst.stem + ".part.wav")
+                            shutil.copyfile(raw, tmp)
+                            os.replace(tmp, dst)
+            except Exception:
+                ok = False
             with self._cond:
                 if self._closed:
                     return

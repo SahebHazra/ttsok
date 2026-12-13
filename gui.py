@@ -13,6 +13,7 @@ from tkinter import messagebox
 import customtkinter as ctk
 
 import config
+import speedfx
 from engine import Session
 from player import Player, find_player
 from storage import save_session
@@ -69,6 +70,7 @@ class App(ctk.CTk):
         self.player = None
         self.mode = "idle"                   # idle | playing | paused
         self._closing = False
+        self._speed_job = None
 
         self._build_settings()
         self._build_editor()
@@ -108,11 +110,14 @@ class App(ctk.CTk):
         box.grid(row=2, column=2, padx=18, sticky="e")
         ctk.CTkLabel(box, text="Speed", text_color=MUTED).pack(side="left", padx=(0, 8))
         self.speed = ctk.CTkSlider(box, from_=0.6, to=1.6, number_of_steps=20, width=150,
-                                   command=lambda v: self.speed_lbl.configure(text=f"{float(v):.2f}x"))
+                                   command=self._on_speed)
         self.speed.set(1.0)
         self.speed.pack(side="left")
         self.speed_lbl = ctk.CTkLabel(box, text="1.00x", width=48)
         self.speed_lbl.pack(side="left", padx=(8, 0))
+        if not speedfx.AVAILABLE:
+            self.speed.configure(state="disabled")
+            self.speed_lbl.configure(text="pip install numpy", width=110)
 
     def _build_editor(self):
         card = self._card(1)
@@ -192,6 +197,20 @@ class App(ctk.CTk):
             self.after(200, lambda: messagebox.showerror("TTS OK - setup", "\n".join(self.problems)))
 
     # ------------------------------------------------------------ helpers
+    def _on_speed(self, v):
+        self.speed_lbl.configure(text=f"{float(v):.2f}x")
+        if self._speed_job:
+            self.after_cancel(self._speed_job)
+        self._speed_job = self.after(400, self._apply_speed)     # wait until slider settles
+
+    def _apply_speed(self):
+        self._speed_job = None
+        if not self.session:
+            return
+        self.session.set_speed(round(self.speed.get(), 2))
+        if self.mode == "playing" and self.player:               # hear it now: restart this part
+            self.player.play(self.player.index)
+
     def _update_count(self):
         self.count_lbl.configure(text=f"{len(self.text.get('1.0', 'end').split())} words")
 
