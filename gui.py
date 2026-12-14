@@ -64,7 +64,7 @@ class App(ctk.CTk):
         super().__init__(fg_color=BG)
         self.title("TTS OK")
         self.geometry("750x670")
-        self.minsize(710, 610)
+        self.minsize(680, 610)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
@@ -143,10 +143,10 @@ class App(ctk.CTk):
 
         bar = ctk.CTkFrame(card, fg_color="transparent")
         bar.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 12))
-        for label, cmd in (("Paste selection", lambda: self._fill(("primary", "clipboard"))),
-                           ("Paste clipboard", lambda: self._fill(("clipboard", "primary"))),
+        for label, cmd in (("Selection", lambda: self._fill(("primary", "clipboard"))),
+                           ("Clipboard", lambda: self._fill(("clipboard", "primary"))),
                            ("Clear", self._clear)):
-            ctk.CTkButton(bar, text=label, command=cmd, width=120, height=32, corner_radius=10,
+            ctk.CTkButton(bar, text=label, command=cmd, width=100, height=32, corner_radius=10,
                           fg_color="transparent", border_width=1, border_color=("gray65", "gray35"),
                           text_color=("gray15", "gray85"), hover_color=("gray85", "gray25")
                           ).pack(side="left", padx=(0, 8))

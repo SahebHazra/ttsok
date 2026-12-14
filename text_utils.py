@@ -5,9 +5,14 @@ _END = ".!?:;,।…"
 _SENT_SPLIT = re.compile(r"(?<=[.!?।…][\"'”’)])\s+|(?<=[.!?।…])\s+")
 
 
-def markdown_to_text(text: str) -> str:
+def code_block_replacer(match):
+    lang = (match.group(1) or match.group(2))
+    lang_str = f" {lang.strip()}" if lang else ""
+    return f" , you can see the{lang_str} code below, . "
+            
     """Strip Markdown so TTS reads prose, not syntax."""
-    text = re.sub(r"```.*?```|~~~.*?~~~", "", text, flags=re.DOTALL)       # fenced code: drop
+def markdown_to_text(text: str) -> str:
+    text = re.sub(r"```([a-zA-Z0-9_-]*)\n.*?```|~~~([a-zA-Z0-9_-]*)\n.*?~~~", code_block_replacer, text, flags=re.DOTALL)  # fenced code: drop    
     text = re.sub(r"^\s{0,3}(?:(?:[-*_]\s*){3,}|={2,})\s*$", "", text, flags=re.MULTILINE)  # hr / setext
     text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.MULTILINE)     # headings
     text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)                 # images -> alt text
@@ -22,7 +27,7 @@ def markdown_to_text(text: str) -> str:
     text = re.sub(r"`+", "", text)                                        # stray backticks
     text = re.sub(r"^\s*(?:>\s?)+", "", text, flags=re.MULTILINE)         # blockquotes (nested)
     text = re.sub(r"^\s*[-+*]\s+(?:\[[ xX]\]\s+)?", "", text, flags=re.MULTILINE)  # bullets/tasks
-    text = re.sub(r"^\s*\d+[.)]\s+", "", text, flags=re.MULTILINE)        # numbered lists
+    text = re.sub(r"^\s*(\d+)[.)]\s+", r" \1, ", text, flags=re.MULTILINE)        # numbered lists -> 1,
     text = re.sub(r"</?(?:div|p|br|li|ul|ol|table|tr|td|h[1-6]|section|article|blockquote|pre|hr)\b[^>]*>",
                   "\n", text, flags=re.IGNORECASE)                        # block html -> newline
     text = re.sub(r"</?[a-zA-Z][^>]*>", "", text)                         # inline html

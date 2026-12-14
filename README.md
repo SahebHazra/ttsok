@@ -17,7 +17,7 @@ Buttons
   Generate builds audio for the current text and starts playing as soon as the first part is ready.
 - Play: plays what was already generated. Editing the text does NOT regenerate; a hint says to press Generate.
 - Speed (0.5x - 2.5x): works while playing or paused and keeps your place in the current part.
-- Save: writes the ORIGINAL generated audio (never the speed-adjusted copy) as full.wav + README.txt.
+- Save: writes the ORIGINAL generated audio (never the speed-adjusted copy) as optional — MP3 saving; falls back to wav + README.txt.
 
 ## Layout
     main.py        entry point
