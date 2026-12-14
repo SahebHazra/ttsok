@@ -18,6 +18,6 @@ PREFETCH = 2              # chunks generated ahead of the one playing
 SEEK_REWIND = 0.25
 
 SPEED_MIN = 0.5
-SPEED_MAX = 2.5
+SPEED_MAX = 2.0
 
 MP3_QUALITY = 4   # LAME VBR: 0 = best (~245 kbps), 9 = smallest. 2 is plenty for speech.
