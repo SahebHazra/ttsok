@@ -63,8 +63,8 @@ class App(ctk.CTk):
     def __init__(self, autoplay=False):
         super().__init__(fg_color=BG)
         self.title("TTS OK")
-        self.geometry("780x700")
-        self.minsize(660, 600)
+        self.geometry("750x670")
+        self.minsize(710, 610)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
