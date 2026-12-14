@@ -16,3 +16,6 @@ PREFETCH = 2              # chunks generated ahead of the one playing
 # When the speed changes mid-part, resume this many seconds *before* the measured spot.
 # (Players start/buffer slightly late, so a tiny overlap is better than skipping a word.)
 SEEK_REWIND = 0.25
+
+SPEED_MIN = 0.5
+SPEED_MAX = 2.5

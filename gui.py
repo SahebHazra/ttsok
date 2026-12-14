@@ -1,6 +1,11 @@
 """customtkinter front-end wired to the Session / Player backend.
 
-All heavy work runs in background threads; the UI only reads an event queue.
+Stop/Generate = one button: "Stop" while audio is playing or paused,
+                "Generate" when idle (builds audio for the current text and
+                starts playing as soon as the first part is ready).
+Play          = play what was generated (never regenerates). If nothing was
+                generated yet it generates first, so one click still works.
+Save          = writes the ORIGINAL generated audio (not the speed-adjusted copy).
 """
 import queue
 import shutil
@@ -23,6 +28,7 @@ ctk.set_appearance_mode("dark")          # "light" | "dark" | "system"
 ctk.set_default_color_theme("blue")
 
 ACCENT = "#4F8EF7"
+WARN = "#E5A13A"
 CARD = ("#EDEEF2", "#1C1E26")
 BG = ("#F6F7FA", "#13141A")
 MUTED = ("gray40", "gray60")
@@ -57,8 +63,8 @@ class App(ctk.CTk):
     def __init__(self, autoplay=False):
         super().__init__(fg_color=BG)
         self.title("TTS OK")
-        self.geometry("780x680")
-        self.minsize(640, 560)
+        self.geometry("780x700")
+        self.minsize(660, 600)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
@@ -68,7 +74,10 @@ class App(ctk.CTk):
         self.voices = discover_voices(config.VOICES_DIR)
         self.session = None
         self.player = None
+        self.gen_sig = None                  # (text, voice, linebreak) the audio was generated from
         self.mode = "idle"                   # idle | playing | paused
+        self._cur = 0
+        self._notified_ready = True
         self._closing = False
         self._speed_job = None
 
@@ -81,7 +90,7 @@ class App(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(100, self._poll)
         if autoplay and not self.problems:
-            self.after(300, self.start)
+            self.after(300, self.play)
 
     # ------------------------------------------------------------ layout
     def _card(self, row):
@@ -102,15 +111,17 @@ class App(ctk.CTk):
                      ).grid(row=2, column=0, padx=(18, 8), pady=14, sticky="w")
         names = list(self.voices) or ["(no voices found)"]
         self.voice = ctk.CTkOptionMenu(card, values=names, width=230, corner_radius=10,
-                                       fg_color=ACCENT, button_color=ACCENT)
+                                       fg_color=ACCENT, button_color=ACCENT,
+                                       command=lambda _v: self._check_stale())
         self.voice.set(next((n for n in names if config.DEFAULT_VOICE in n), names[0]))
         self.voice.grid(row=2, column=1, pady=14, sticky="w")
 
         box = ctk.CTkFrame(card, fg_color="transparent")
         box.grid(row=2, column=2, padx=18, sticky="e")
         ctk.CTkLabel(box, text="Speed", text_color=MUTED).pack(side="left", padx=(0, 8))
-        self.speed = ctk.CTkSlider(box, from_=0.6, to=1.6, number_of_steps=20, width=150,
-                                   command=self._on_speed)
+        steps = round((config.SPEED_MAX - config.SPEED_MIN) / 0.05)
+        self.speed = ctk.CTkSlider(box, from_=config.SPEED_MIN, to=config.SPEED_MAX,
+                                   number_of_steps=steps, width=170, command=self._on_speed)
         self.speed.set(1.0)
         self.speed.pack(side="left")
         self.speed_lbl = ctk.CTkLabel(box, text="1.00x", width=48)
@@ -127,8 +138,8 @@ class App(ctk.CTk):
         self.text = ctk.CTkTextbox(card, wrap="word", corner_radius=12, font=ctk.CTkFont(size=15),
                                    border_width=1, border_color=("gray75", "gray28"))
         self.text.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=14, pady=(14, 8))
-        self.text.bind("<KeyRelease>", lambda e: self._update_count())
-        self.text.bind("<Control-Return>", lambda e: (self.start(), "break")[1])
+        self.text.bind("<KeyRelease>", lambda e: self._on_text_changed())
+        self.text.bind("<Control-Return>", lambda e: (self.generate(), "break")[1])
 
         bar = ctk.CTkFrame(card, fg_color="transparent")
         bar.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 12))
@@ -142,7 +153,8 @@ class App(ctk.CTk):
 
         right = ctk.CTkFrame(card, fg_color="transparent")
         right.grid(row=1, column=1, sticky="e", padx=14, pady=(0, 12))
-        self.linebreak = ctk.CTkSwitch(right, text="Line break = sentence end")
+        self.linebreak = ctk.CTkSwitch(right, text="Line break = sentence end",
+                                       command=self._check_stale)
         self.linebreak.select()
         self.linebreak.pack(side="left", padx=(0, 14))
         self.count_lbl = ctk.CTkLabel(right, text="0 words", text_color=MUTED)
@@ -157,17 +169,16 @@ class App(ctk.CTk):
         self.progress = ctk.CTkProgressBar(card, height=8, corner_radius=4, progress_color=ACCENT)
         self.progress.set(0)
         self.progress.grid(row=1, column=0, sticky="ew", padx=18)
-        self.part_lbl = ctk.CTkLabel(card, text="Part 0 / 0", text_color=MUTED, anchor="w")
+        self.part_lbl = ctk.CTkLabel(card, text="No audio generated yet", text_color=MUTED, anchor="w")
         self.part_lbl.grid(row=2, column=0, sticky="w", padx=18, pady=(4, 0))
 
         row = ctk.CTkFrame(card, fg_color="transparent")
         row.grid(row=3, column=0, pady=(6, 16))
 
-        def small(text, cmd, **kw):
-            b = ctk.CTkButton(row, text=text, command=cmd, width=46, height=46, corner_radius=23,
-                              font=ctk.CTkFont(size=15), fg_color=("gray80", "gray25"),
-                              hover_color=("gray70", "gray32"), text_color=("gray10", "gray90"), **kw)
-            return b
+        def small(text, cmd, width=46):
+            return ctk.CTkButton(row, text=text, command=cmd, width=width, height=46, corner_radius=23,
+                                 font=ctk.CTkFont(size=15), fg_color=("gray80", "gray25"),
+                                 hover_color=("gray70", "gray32"), text_color=("gray10", "gray90"))
 
         small("|<", lambda: self.jump(-1)).pack(side="left", padx=8)
         self.play_btn = ctk.CTkButton(row, text="Play", command=self.toggle, width=84, height=56,
@@ -175,28 +186,47 @@ class App(ctk.CTk):
                                       fg_color=ACCENT, hover_color="#3C79E0")
         self.play_btn.pack(side="left", padx=8)
         small(">|", lambda: self.jump(1)).pack(side="left", padx=8)
-        small("Stop", self.stop).pack(side="left", padx=(20, 8))
-        self.save_btn = small("Save", self.save)
+        self.stop_btn = small("Generate", self.stop_or_generate, 100)
+        self.stop_btn.pack(side="left", padx=(20, 8))
+        self.save_btn = small("Save", self.save, 56)
         self.save_btn.pack(side="left", padx=8)
 
     def _build_statusbar(self):
-        self.status = ctk.CTkLabel(self, text="Ready", anchor="w", text_color=MUTED)
-        self.status.grid(row=3, column=0, sticky="ew", padx=24, pady=(0, 10))
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.grid(row=3, column=0, sticky="ew", padx=24, pady=(0, 10))
+        bar.grid_columnconfigure(0, weight=1)
+        self.status = ctk.CTkLabel(bar, text="Ready", anchor="w", text_color=MUTED)
+        self.status.grid(row=0, column=0, sticky="w")
+        self.hint = ctk.CTkLabel(bar, text="", anchor="e", text_color=WARN)
+        self.hint.grid(row=0, column=1, sticky="e")
 
     def _check_setup(self):
         self.problems = []
         if not shutil.which(config.PIPER_BIN):
             self.problems.append(f"Piper not found at {config.PIPER_BIN} (set PIPER_BIN).")
         if not self.player_cmd:
-            self.problems.append("No audio player found (install paplay, aplay, ffplay or mpv).")
+            self.problems.append("No audio player found (install ffplay, mpv, paplay or aplay).")
         if not self.voices:
             self.problems.append(f"No .onnx voices under {config.VOICES_DIR} (set TTS_VOICES_DIR).")
         if self.problems:
             self.play_btn.configure(state="disabled")
+            self.stop_btn.configure(state="disabled")
             self.status.configure(text="Setup problem - see message")
             self.after(200, lambda: messagebox.showerror("TTS OK - setup", "\n".join(self.problems)))
 
     # ------------------------------------------------------------ helpers
+    def _sig(self):
+        return (self.text.get("1.0", "end").strip(), self.voice.get(), bool(self.linebreak.get()))
+
+    def _check_stale(self):
+        stale = self.session is not None and self.gen_sig is not None and self._sig() != self.gen_sig
+        how = "press Generate to update" if self.mode == "idle" else "Stop, then Generate to update"
+        self.hint.configure(text=f"Text or voice changed - {how}" if stale else "")
+
+    def _on_text_changed(self):
+        self.count_lbl.configure(text=f"{len(self.text.get('1.0', 'end').split())} words")
+        self._check_stale()
+
     def _on_speed(self, v):
         self.speed_lbl.configure(text=f"{float(v):.2f}x")
         if self._speed_job:
@@ -214,26 +244,25 @@ class App(ctk.CTk):
             if self.mode == "paused":
                 self.status.configure(text=f"Paused - speed {spd:.2f}x, press Resume")
 
-    def _update_count(self):
-        self.count_lbl.configure(text=f"{len(self.text.get('1.0', 'end').split())} words")
-
     def _fill(self, order):
         txt = read_text_source(self, order).strip()
         if txt:
             self.text.delete("1.0", "end")
             self.text.insert("1.0", txt)
-            self._update_count()
+            self._on_text_changed()
             self.status.configure(text="Text loaded")
         else:
             self.status.configure(text="Selection and clipboard are empty")
 
     def _clear(self):
         self.text.delete("1.0", "end")
-        self._update_count()
+        self._on_text_changed()
 
     def _set_mode(self, mode):
         self.mode = mode
         self.play_btn.configure(text={"idle": "Play", "playing": "Pause", "paused": "Resume"}[mode])
+        self.stop_btn.configure(text="Generate" if mode == "idle" else "Stop")
+        self._check_stale()
 
     def _stop_all(self):
         if self.player:
@@ -242,16 +271,22 @@ class App(ctk.CTk):
             self.session.close()
         self.player = self.session = None
 
-    # ------------------------------------------------------------ actions
-    def toggle(self):
-        if self.mode == "idle":
-            self.start()
-        elif self.player:
-            paused = self.player.toggle_pause()
-            self._set_mode("paused" if paused else "playing")
-            self.status.configure(text="Paused" if paused else "Playing")
+    def _update_part_label(self):
+        if not self.session:
+            return
+        n = len(self.session.chunks)
+        done = sum(1 for r, f in zip(self.session.ready, self.session.failed) if r or f)
+        cur = self._cur if self.mode != "idle" else 0
+        self.part_lbl.configure(text=f"Part {cur} / {n}   |   generated {done} / {n}")
+        if done >= n and not self._notified_ready:
+            self._notified_ready = True
+            if self.mode == "idle":
+                self.status.configure(text=f"Audio ready ({n} parts) - press Play")
 
-    def start(self):
+    # ------------------------------------------------------------ actions
+    def generate(self, play_after=True):
+        """Build audio for the CURRENT text and (by default) start playing as soon as
+        the first part is ready. Only the Generate button (or a first Play) does this."""
         if self.problems:
             return
         raw = self.text.get("1.0", "end").strip()
@@ -259,7 +294,7 @@ class App(ctk.CTk):
             raw = read_text_source(self).strip()
             if raw:
                 self.text.insert("1.0", raw)
-                self._update_count()
+                self._on_text_changed()
         if not raw:
             self.status.configure(text="Nothing to read - type text or select some first")
             return
@@ -268,17 +303,53 @@ class App(ctk.CTk):
         if not chunks:
             return
         self._stop_all()
+        self.gen_sig = self._sig()
         session = Session(chunks, self.voices[self.voice.get()], round(self.speed.get(), 2),
                           self.cache_dir, config.PIPER_BIN, config.PREFETCH)
         player = Player(session, self.player_cmd)
         player.on_event = lambda kind, idx, p=player: self.events.put((p, kind, idx))
         self.session, self.player = session, player
+        self._cur = 0
+        self._notified_ready = False
         self.progress.set(0)
-        self.part_lbl.configure(text=f"Part 0 / {len(chunks)}")
-        self._set_mode("playing")
-        self.status.configure(text="Preparing audio...")
+        self.now_lbl.configure(text="Nothing playing", text_color=MUTED)
+        self._set_mode("idle")
+        self.status.configure(text="Generating audio...")
         session.start()
-        player.play(0)
+        session.generate_all()
+        self._update_part_label()
+        self._check_stale()
+        if play_after:
+            self._begin_playback()
+
+    def _begin_playback(self):
+        self.session.set_speed(round(self.speed.get(), 2))
+        self._set_mode("playing")
+        self._cur = 1
+        self.status.configure(text="Starting...")
+        self.player.play(0)
+
+    def play(self):
+        if self.problems:
+            return
+        if self.session is None:
+            self.generate(play_after=True)       # first use: generate, then play
+        else:
+            self._begin_playback()               # play what was generated - no regeneration
+
+    def toggle(self):
+        if self.mode == "idle":
+            self.play()
+        elif self.player:
+            paused = self.player.toggle_pause()
+            self._set_mode("paused" if paused else "playing")
+            self.status.configure(text="Paused" if paused else "Playing")
+
+    def stop_or_generate(self):
+        if self.mode == "idle":
+            self.generate()                    # Generate: new audio, plays when part 1 is ready
+        else:
+            self.stop()
 
     def jump(self, delta):
         if not self.player:
@@ -299,14 +370,14 @@ class App(ctk.CTk):
 
     def save(self):
         if not self.session:
-            self.status.configure(text="Nothing to save yet")
+            self.status.configure(text="Nothing to save yet - press Generate first")
             return
         s = self.session
         self.save_btn.configure(state="disabled")
         self.status.configure(text="Finishing audio and saving...")
 
         def work():
-            s.ensure_all(lambda: self._closing)
+            s.ensure_raw(lambda: self._closing)             # original audio, any speed setting
             dest = save_session(s, config.SAVE_ROOT)
             self.events.put((None, "saved", str(dest) if dest else ""))
 
@@ -321,10 +392,11 @@ class App(ctk.CTk):
                     continue                      # stale event from an old session
                 n = len(self.session.chunks) if self.session else 0
                 if kind == "chunk":
-                    self.part_lbl.configure(text=f"Part {val + 1} / {n}")
+                    self._cur = val + 1
                     if self.mode == "playing":
                         self.status.configure(text=f"Preparing part {val + 1}/{n}...")
                 elif kind == "playing":
+                    self._cur = val + 1
                     self.progress.set((val + 1) / n)
                     if self.mode == "playing":
                         self.status.configure(text=f"Playing part {val + 1}/{n}")
@@ -335,12 +407,13 @@ class App(ctk.CTk):
                     self.status.configure(text=f"Part {val + 1} failed to generate - skipped")
                 elif kind == "finished":
                     self._set_mode("idle")
-                    self.status.configure(text="Finished. Next = replay, Prev = last part")
+                    self.status.configure(text="Finished. Play = again, Prev = last part")
                 elif kind == "saved":
                     self.save_btn.configure(state="normal")
-                    self.status.configure(text=f"Saved to {val}" if val else "Nothing to save")
+                    self.status.configure(text=f"Saved original audio to {val}" if val else "Nothing to save")
         except queue.Empty:
             pass
+        self._update_part_label()
         if not self._closing:
             self.after(100, self._poll)
 

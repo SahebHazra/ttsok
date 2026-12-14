@@ -142,13 +142,19 @@ class Session:
             w.writeframes(data)
         return out
 
-    def ensure_all(self, abort=lambda: False):
-        """Generate every remaining chunk at the current speed (used before saving)."""
+    def generate_all(self):
+        """Ask the worker to generate the original audio of every part (after the playback window)."""
+        with self._cond:
+            self._all = True
+            self._cond.notify_all()
+
+    def ensure_raw(self, abort=lambda: False):
+        """Block until every part's ORIGINAL audio exists (used before saving)."""
         with self._cond:
             self._all = True
             self._cond.notify_all()
             while not (self._closed or abort() or
-                       all(self._done(i) for i in range(len(self.chunks)))):
+                       all(r or f for r, f in zip(self.ready, self.failed))):
                 self._cond.wait(0.2)
 
     def close(self):
@@ -162,11 +168,14 @@ class Session:
         return self.failed[i] or (self.ready[i] and _valid(self.play_path(i)))
 
     def _next_needed(self):
-        lo = 0 if self._all else self._cursor
-        hi = len(self.chunks) if self._all else min(len(self.chunks), self._cursor + self.prefetch + 1)
-        for i in range(lo, hi):
-            if not self._done(i):
+        n = len(self.chunks)
+        for i in range(self._cursor, min(n, self._cursor + self.prefetch + 1)):
+            if not self._done(i):             # playback window: raw + current-speed copy
                 return i
+        if self._all:                         # then everything else, original audio only
+            for i in range(n):
+                if not (self.ready[i] or self.failed[i]):
+                    return i
         return None
 
     def _run(self):

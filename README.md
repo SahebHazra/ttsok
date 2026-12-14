@@ -12,7 +12,12 @@ Uses your existing `piper` binary and paplay/aplay/ffplay/mpv.
 Overrides: `PIPER_BIN=/path/to/piper`, `TTS_VOICES_DIR=/path/to/Voices`.
 Chunk sizes, prefetch, default voice, save folder and `SEEK_REWIND` are in `config.py`.
 
-Speed slider: works while playing or paused and keeps your place in the current part.
+Buttons
+- Stop / Generate (one button): shows "Stop" while audio is playing or paused, "Generate" when idle.
+  Generate builds audio for the current text and starts playing as soon as the first part is ready.
+- Play: plays what was already generated. Editing the text does NOT regenerate; a hint says to press Generate.
+- Speed (0.5x - 2.5x): works while playing or paused and keeps your place in the current part.
+- Save: writes the ORIGINAL generated audio (never the speed-adjusted copy) as full.wav + README.txt.
 
 ## Layout
     main.py        entry point

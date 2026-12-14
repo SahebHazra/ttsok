@@ -17,31 +17,34 @@ except ImportError:                      # speed control is disabled without num
 
 def _stretch_channel(x, speed, sr):
     n = len(x)
-    N = int(sr * 0.032) // 2 * 2          # ~32 ms frames
-    Hs = N // 2                           # 50% overlap
+    N = int(sr * 0.032) // 4 * 4          # ~32 ms frames
+    ov = 4 if speed > 1.8 else 2          # more overlap at high speed so no audio is skipped
+    Hs = N // ov
+    L = N - Hs                            # overlap length compared when picking the join
     tol = int(sr * 0.008)                 # +-8 ms search window
     if n < 4 * N:
         return x.copy()
-    win = np.hanning(N + 1)[:-1].astype(np.float32)   # periodic Hann: overlaps sum to 1
-    first = win.copy()
-    first[:Hs] = 1.0                                   # keep the very start un-faded
+    win = np.hanning(N + 1)[:-1].astype(np.float32)
     out_len = int(n / speed)
     out = np.zeros(out_len + 4 * N, np.float32)
+    wsum = np.zeros_like(out)
     xp = np.concatenate([np.zeros(tol, np.float32), x, np.zeros(3 * tol + 2 * N, np.float32)])
 
-    out[:N] += first * xp[tol:tol + N]
+    out[:N] += win * xp[tol:tol + N]
+    wsum[:N] += win
     prev = 0
     for k in range(1, out_len // Hs + 1):
         target = int(round(k * Hs * speed))
         if target >= n:
             break
-        tmpl = xp[prev + Hs + tol: prev + Hs + tol + Hs]        # natural continuation
+        tmpl = xp[prev + Hs + tol: prev + Hs + tol + L]         # natural continuation
         lo = target - tol
-        region = xp[lo + tol: lo + tol + 2 * tol + Hs]
+        region = xp[lo + tol: lo + tol + 2 * tol + L]
         s = lo + int(np.argmax(np.correlate(region, tmpl, "valid")))
         out[k * Hs:k * Hs + N] += win * xp[s + tol: s + tol + N]
+        wsum[k * Hs:k * Hs + N] += win
         prev = s
-    return out[:out_len]
+    return out[:out_len] / np.maximum(wsum[:out_len], 0.05)
 
 
 def stretch_wav(src, dst, speed):
