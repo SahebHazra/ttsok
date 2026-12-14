@@ -22,7 +22,7 @@ import speedfx
 from engine import Session
 from player import Player, find_player
 from storage import save_session
-from text_utils import chunk_text, clean_text
+from text_utils import chunk_text, clean_text, markdown_to_text
 
 ctk.set_appearance_mode("dark")          # "light" | "dark" | "system"
 ctk.set_default_color_theme("blue")
@@ -157,6 +157,9 @@ class App(ctk.CTk):
                                        command=self._check_stale)
         self.linebreak.select()
         self.linebreak.pack(side="left", padx=(0, 14))
+        self.plain = ctk.CTkSwitch(right, text="Plain text", command=self._check_stale)
+        self.plain.select()                      # on by default; delete this line to default off
+        self.plain.pack(side="left", padx=(0, 14))
         self.count_lbl = ctk.CTkLabel(right, text="0 words", text_color=MUTED)
         self.count_lbl.pack(side="left")
 
@@ -215,8 +218,9 @@ class App(ctk.CTk):
             self.after(200, lambda: messagebox.showerror("TTS OK - setup", "\n".join(self.problems)))
 
     # ------------------------------------------------------------ helpers
+
     def _sig(self):
-        return (self.text.get("1.0", "end").strip(), self.voice.get(), bool(self.linebreak.get()))
+        return (self.text.get("1.0", "end").strip(), self.voice.get(), bool(self.linebreak.get()), bool(self.plain.get()))
 
     def _check_stale(self):
         stale = self.session is not None and self.gen_sig is not None and self._sig() != self.gen_sig
@@ -298,8 +302,11 @@ class App(ctk.CTk):
         if not raw:
             self.status.configure(text="Nothing to read - type text or select some first")
             return
+        if bool(self.plain.get()):
+            raw = markdown_to_text(raw)          # markdown -> plain BEFORE sentence cleaning
+
         chunks = chunk_text(clean_text(raw, bool(self.linebreak.get())),
-                            config.FIRST_CHUNK_WORDS, config.CHUNK_WORDS)
+                            config.FIRST_CHUNK_WORDS, config.CHUNK_WORDS)        
         if not chunks:
             return
         self._stop_all()
