@@ -153,7 +153,7 @@ class App(ctk.CTk):
 
         right = ctk.CTkFrame(card, fg_color="transparent")
         right.grid(row=1, column=1, sticky="e", padx=14, pady=(0, 12))
-        self.linebreak = ctk.CTkSwitch(right, text="Line break = sentence end",
+        self.linebreak = ctk.CTkSwitch(right, text="Line break",
                                        command=self._check_stale)
         self.linebreak.select()
         self.linebreak.pack(side="left", padx=(0, 14))
