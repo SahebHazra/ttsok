@@ -5,6 +5,31 @@ _END = ".!?:;,।…"
 _SENT_SPLIT = re.compile(r"(?<=[.!?।…][\"'”’)])\s+|(?<=[.!?।…])\s+")
 
 
+def markdown_to_text(text: str) -> str:
+    """Strip Markdown so TTS reads prose, not syntax."""
+    text = re.sub(r"```.*?```|~~~.*?~~~", "", text, flags=re.DOTALL)       # fenced code: drop
+    text = re.sub(r"^\s{0,3}(?:(?:[-*_]\s*){3,}|={2,})\s*$", "", text, flags=re.MULTILINE)  # hr / setext
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.MULTILINE)     # headings
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)                 # images -> alt text
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)                  # links -> label
+    text = re.sub(r"\[([^\]]+)\]\[[^\]]*\]", r"\1", text)                 # reference links
+    text = re.sub(r"^\s*\[[^\]]+\]:\s.*$", "", text, flags=re.MULTILINE)  # link definitions
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.DOTALL)         # bold
+    text = re.sub(r"(?<!\w)__(.+?)__(?!\w)", r"\1", text, flags=re.DOTALL)
+    text = re.sub(r"(?<!\w)([*_])(?!\s)(.+?)(?<!\s)\1(?!\w)", r"\2", text)  # italic, keeps snake_case
+    text = re.sub(r"~~(.+?)~~", r"\1", text, flags=re.DOTALL)             # strikethrough
+    text = re.sub(r"`([^`]*)`", r"\1", text)                              # inline code: keep content
+    text = re.sub(r"`+", "", text)                                        # stray backticks
+    text = re.sub(r"^\s*(?:>\s?)+", "", text, flags=re.MULTILINE)         # blockquotes (nested)
+    text = re.sub(r"^\s*[-+*]\s+(?:\[[ xX]\]\s+)?", "", text, flags=re.MULTILINE)  # bullets/tasks
+    text = re.sub(r"^\s*\d+[.)]\s+", "", text, flags=re.MULTILINE)        # numbered lists
+    text = re.sub(r"</?(?:div|p|br|li|ul|ol|table|tr|td|h[1-6]|section|article|blockquote|pre|hr)\b[^>]*>",
+                  "\n", text, flags=re.IGNORECASE)                        # block html -> newline
+    text = re.sub(r"</?[a-zA-Z][^>]*>", "", text)                         # inline html
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+    
 def clean_text(raw: str, linebreak_is_sentence_end: bool = True) -> str:
     lines = [ln.strip() for ln in raw.replace("\r", "").split("\n")]
     lines = [ln for ln in lines if ln]
