@@ -196,7 +196,7 @@ class App(ctk.CTk):
 
     def _build_statusbar(self):
         bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.grid(row=3, column=0, sticky="ew", padx=24, pady=(0, 10))
+        bar.grid(row=3, column=0, sticky="ew", padx=24, pady=(0, 5))
         bar.grid_columnconfigure(0, weight=1)
         self.status = ctk.CTkLabel(bar, text="Ready", anchor="w", text_color=MUTED)
         self.status.grid(row=0, column=0, sticky="w")
