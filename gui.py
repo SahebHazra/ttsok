@@ -110,7 +110,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(card, text="Voice", text_color=MUTED
                      ).grid(row=2, column=0, padx=(18, 8), pady=14, sticky="w")
         names = list(self.voices) or ["(no voices found)"]
-        self.voice = ctk.CTkOptionMenu(card, values=names, width=230, corner_radius=10,
+        self.voice = ctk.CTkOptionMenu(card, values=names, width=150, corner_radius=10,
                                        fg_color=ACCENT, button_color=ACCENT,
                                        command=lambda _v: self._check_stale())
         self.voice.set(next((n for n in names if config.DEFAULT_VOICE in n), names[0]))
