@@ -9,7 +9,6 @@ import argparse
 
 from gui import App
 
-
 def main():
     ap = argparse.ArgumentParser(description="Piper TTS player")
     ap.add_argument("--selection", action="store_true",

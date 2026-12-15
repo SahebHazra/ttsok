@@ -4,9 +4,13 @@ Modern customtkinter GUI for the Piper text-to-speech player.
 
 ## Setup
     sudo apt install python3-tk xclip      # xclip optional (selection support)
+    sudo apt install ffmpeg                # ffmpeg is optional (MP3 saving; falls back to WAV).
     pip install -r requirements.txt        # customtkinter + numpy (speed control)
     python3 main.py
     python3 main.py --selection            # read the current selection immediately (hotkey friendly)
+
+
+player preference is mpv > ffplay > paplay/aplay; numpy is only required for speed control when using paplay/aplay; new Plain text switch converts markdown input before speaking.
 
 Uses your existing `piper` binary and paplay/aplay/ffplay/mpv.
 Overrides: `PIPER_BIN=/path/to/piper`, `TTS_VOICES_DIR=/path/to/Voices`.
