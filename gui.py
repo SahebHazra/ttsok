@@ -19,8 +19,9 @@ import customtkinter as ctk
 
 import config
 import speedfx
+from backends import find_backend
 from engine import Session
-from player import Player, find_player
+from player import Player
 from storage import save_session
 from text_utils import chunk_text, clean_text, markdown_to_text
 
@@ -70,7 +71,7 @@ class App(ctk.CTk):
 
         self.events = queue.Queue()
         self.cache_dir = Path(tempfile.mkdtemp(prefix="ttsok_"))
-        self.player_cmd = find_player()
+        self.backend = find_backend()
         self.voices = discover_voices(config.VOICES_DIR)
         self.session = None
         self.player = None
@@ -126,7 +127,7 @@ class App(ctk.CTk):
         self.speed.pack(side="left")
         self.speed_lbl = ctk.CTkLabel(box, text="1.00x", width=48)
         self.speed_lbl.pack(side="left", padx=(8, 0))
-        if not speedfx.AVAILABLE:
+        if not speedfx.AVAILABLE and not (self.backend and self.backend.native):
             self.speed.configure(state="disabled")
             self.speed_lbl.configure(text="pip install numpy", width=110)
 
@@ -207,8 +208,8 @@ class App(ctk.CTk):
         self.problems = []
         if not shutil.which(config.PIPER_BIN):
             self.problems.append(f"Piper not found at {config.PIPER_BIN} (set PIPER_BIN).")
-        if not self.player_cmd:
-            self.problems.append("No audio player found (install ffplay, mpv, paplay or aplay).")
+        if not self.backend:
+            self.problems.append("No audio player found (install mpv, ffplay, paplay or aplay).")
         if not self.voices:
             self.problems.append(f"No .onnx voices under {config.VOICES_DIR} (set TTS_VOICES_DIR).")
         if self.problems:
@@ -216,11 +217,14 @@ class App(ctk.CTk):
             self.stop_btn.configure(state="disabled")
             self.status.configure(text="Setup problem - see message")
             self.after(200, lambda: messagebox.showerror("TTS OK - setup", "\n".join(self.problems)))
+        else:
+            self.status.configure(text=f"Ready - {self.backend.label}")
 
     # ------------------------------------------------------------ helpers
 
     def _sig(self):
-        return (self.text.get("1.0", "end").strip(), self.voice.get(), bool(self.linebreak.get()), bool(self.plain.get()))
+        return (self.text.get("1.0", "end").strip(), self.voice.get(),
+                bool(self.linebreak.get()), bool(self.plain.get()))       
 
     def _check_stale(self):
         stale = self.session is not None and self.gen_sig is not None and self._sig() != self.gen_sig
@@ -302,9 +306,9 @@ class App(ctk.CTk):
         if not raw:
             self.status.configure(text="Nothing to read - type text or select some first")
             return
+
         if bool(self.plain.get()):
             raw = markdown_to_text(raw)          # markdown -> plain BEFORE sentence cleaning
-
         chunks = chunk_text(clean_text(raw, bool(self.linebreak.get())),
                             config.FIRST_CHUNK_WORDS, config.CHUNK_WORDS)        
         if not chunks:
@@ -312,8 +316,10 @@ class App(ctk.CTk):
         self._stop_all()
         self.gen_sig = self._sig()
         session = Session(chunks, self.voices[self.voice.get()], round(self.speed.get(), 2),
-                          self.cache_dir, config.PIPER_BIN, config.PREFETCH)
-        player = Player(session, self.player_cmd)
+                          self.cache_dir, config.PIPER_BIN, config.PREFETCH,
+                          native_speed=self.backend.native)
+        player = Player(session, self.backend)
+
         player.on_event = lambda kind, idx, p=player: self.events.put((p, kind, idx))
         self.session, self.player = session, player
         self._cur = 0
