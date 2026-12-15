@@ -16,8 +16,9 @@ Buttons
 - Stop / Generate (one button): shows "Stop" while audio is playing or paused, "Generate" when idle.
   Generate builds audio for the current text and starts playing as soon as the first part is ready.
 - Play: plays what was already generated. Editing the text does NOT regenerate; a hint says to press Generate.
-- Speed (0.5x - 2.5x): works while playing or paused and keeps your place in the current part.
-- Save: writes the ORIGINAL generated audio (never the speed-adjusted copy) as optional — MP3 saving; falls back to wav + README.txt.
+- Speed (0.5x - 2.0x): works while playing or paused and keeps your place in the current part.
+- Save: writes the ORIGINAL generated audio (never the speed-adjusted copy) as full.mp3 (needs ffmpeg, otherwise full.wav) plus README.txt.
+- Plain text switch: strips Markdown (headings, links, bold, lists, code blocks) before reading.
 
 ## Layout
     main.py        entry point
@@ -26,5 +27,5 @@ Buttons
     engine.py      Piper synthesis, background prefetch, cache
     player.py      playback, pause/resume, prev/next
     speedfx.py     pitch-preserving speed change on the WAV (works with any player)
-    text_utils.py  cleaning + sentence-aware chunking
-    storage.py     merged WAV + README saving
+    text_utils.py  Markdown stripping, cleaning + sentence-aware chunking
+    storage.py     merged MP3 (WAV fallback) + README saving

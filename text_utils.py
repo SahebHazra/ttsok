@@ -6,13 +6,18 @@ _SENT_SPLIT = re.compile(r"(?<=[.!?।…][\"'”’)])\s+|(?<=[.!?।…])\s+")
 
 
 def code_block_replacer(match):
-    lang = (match.group(1) or match.group(2))
+    lang = next((g for g in match.groups() if g), "")
     lang_str = f" {lang.strip()}" if lang else ""
     return f" , you can see the{lang_str} code below, . "
-            
-    """Strip Markdown so TTS reads prose, not syntax."""
+
+
 def markdown_to_text(text: str) -> str:
-    text = re.sub(r"```([a-zA-Z0-9_-]*)\n.*?```|~~~([a-zA-Z0-9_-]*)\n.*?~~~", code_block_replacer, text, flags=re.DOTALL)  # fenced code: drop    
+    """Strip Markdown so TTS reads prose, not syntax."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")     # Windows line endings
+    text = re.sub(r"```([a-zA-Z0-9_-]*)[ \t]*\n.*?```|~~~([a-zA-Z0-9_-]*)[ \t]*\n.*?~~~",
+                  code_block_replacer, text, flags=re.DOTALL)                       # fenced code -> spoken note
+    text = re.sub(r"^[ \t]*```([a-zA-Z0-9_-]*)[ \t]*\n.*\Z", code_block_replacer,
+                  text, flags=re.DOTALL | re.MULTILINE)                            # unterminated fence = code to the end
     text = re.sub(r"^\s{0,3}(?:(?:[-*_]\s*){3,}|={2,})\s*$", "", text, flags=re.MULTILINE)  # hr / setext
     text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.MULTILINE)     # headings
     text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)                 # images -> alt text
