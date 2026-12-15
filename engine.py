@@ -66,10 +66,11 @@ class Synthesizer:
 class Session:
     """Chunks + background generation. `speed` can be changed at any time."""
 
-    def __init__(self, chunks, model, speed, cache_dir, piper_bin, prefetch=2):
+    def __init__(self, chunks, model, speed, cache_dir, piper_bin, prefetch=2, native_speed=False):
         self.chunks = chunks
         self.model = Path(model)
-        self.speed = round(speed, 2) if speedfx.AVAILABLE else 1.0
+        self.native = native_speed          # player does tempo itself -> never stretch
+        self.speed = round(speed, 2) if (native_speed or speedfx.AVAILABLE) else 1.0
         self.prefetch = prefetch
         cache_dir = Path(cache_dir)
         self.cache_dir = cache_dir
@@ -97,7 +98,7 @@ class Session:
             self._cond.notify_all()
 
     def set_speed(self, speed):
-        if not speedfx.AVAILABLE:
+        if not (self.native or speedfx.AVAILABLE):
             return
         with self._cond:
             self.speed = round(speed, 2)
@@ -107,7 +108,7 @@ class Session:
         """File the player should play for chunk i at the given (default: current) speed."""
         spd = self.speed if speed is None else speed
         raw = self.paths[i]
-        if abs(spd - 1.0) < 0.01:
+        if self.native or abs(spd - 1.0) < 0.01:
             return raw
         return raw.with_name(f"{raw.stem}.x{spd:.2f}.wav")
 
