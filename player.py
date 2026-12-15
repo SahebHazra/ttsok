@@ -1,10 +1,10 @@
 """Sequential chunk playback with pause / resume / jump / live speed change.
 
-Works with any CLI player (ffplay, mpv, paplay, aplay): pausing freezes the
-process, and a speed change restarts the *current part* from the same spot
-using a trimmed WAV, so no player needs seek support.
+Hybrid: the backend does tempo itself when it can (mpv IPC = instant and
+gapless, ffplay atempo = quick restart with -ss). Otherwise the Session
+hands us a numpy-stretched WAV and we keep the tail-seek / SIGSTOP tricks.
+If mpv IPC ever fails mid-session, we silently fall back to restart-retune.
 """
-import shutil
 import signal
 import subprocess
 import threading
@@ -13,21 +13,10 @@ import time
 import config
 
 
-def find_player():
-    for name, extra in (("ffplay", ["-nodisp", "-autoexit", "-loglevel", "quiet"]),
-                        ("mpv", ["--no-video", "--really-quiet"]),
-                        ("paplay", []),
-                        ("aplay", ["-q"])):
-        path = shutil.which(name)
-        if path:
-            return [path, *extra]
-    return None
-
-
 class Player:
-    def __init__(self, session, cmd):
+    def __init__(self, session, backend):
         self.session = session
-        self.cmd = cmd
+        self.backend = backend
         self.on_event = lambda kind, idx: None   # kinds: chunk, playing, error, finished
         self.index = 0
         self.paused = False
@@ -36,7 +25,8 @@ class Player:
         self._goto = None
         self._stop = False
         self._running = False
-        # position tracking inside the current part (in seconds of the ORIGINAL audio)
+        self._ipc_paused = False
+        # position inside the current part, in seconds of the ORIGINAL audio
         self._pending_seek = 0.0
         self._cur_raw_pos = 0.0
         self._cur_speed = 1.0
@@ -52,6 +42,7 @@ class Player:
         with self._lock:
             self._goto, self._stop, self.paused = index, False, False
             self._pending_seek = 0.0
+            self._ipc_paused = False
             self._interrupt_locked()
             if not self._running:
                 self._running = True
@@ -72,21 +63,36 @@ class Player:
                     if self._since is not None:
                         self._acc += now - self._since
                         self._since = None
-                    self._signal_locked(signal.SIGSTOP)
+                    self._ipc_paused = self.backend.live and self.backend.set_pause(True)
+                    if not self._ipc_paused:
+                        self._signal_locked(signal.SIGSTOP)
                 else:
                     self._since = now
-                    self._signal_locked(signal.SIGCONT)
+                    if self._ipc_paused:
+                        if not self.backend.set_pause(False):   # IPC lost -> restart in place
+                            self._pending_seek = self._position_locked()
+                            self._goto = self.index
+                            self._interrupt_locked()
+                        self._ipc_paused = False
+                    else:
+                        self._signal_locked(signal.SIGCONT)
             return self.paused
 
     def retune(self):
-        """Speed changed: continue the current part from the same spot at the new speed.
-        Keeps the paused/playing state."""
+        """Speed changed: keep the spot. mpv: instant. Others: restart."""
         with self._lock:
             if not self._running or self._stop:
                 return False
+            if self.backend.live and self._proc is not None:
+                if self.backend.set_speed(self.session.speed):
+                    self._cur_raw_pos = self._position_locked()  # rebase estimate
+                    self._cur_speed = self.session.speed
+                    self._acc = 0.0
+                    self._since = None if self.paused else time.monotonic()
+                    return True                                  # gapless, done
             pos = self._position_locked()
-            if self._proc is not None:                   # measured from a live process
-                pos = max(0.0, pos - config.SEEK_REWIND)
+            if self._proc is not None and not self.backend.exact:
+                pos = max(0.0, pos - config.SEEK_REWIND)         # estimates drift
             self._pending_seek = pos
             self._goto = self.index
             self._interrupt_locked()
@@ -96,6 +102,10 @@ class Player:
     def _position_locked(self):
         if self._proc is None:
             return self._pending_seek
+        if self.backend.exact:
+            p = self.backend.position()
+            if p is not None:
+                return p                       # mpv reports file-time seconds
         run = self._acc + (time.monotonic() - self._since if self._since is not None else 0.0)
         return self._cur_raw_pos + run * self._cur_speed
 
@@ -125,7 +135,7 @@ class Player:
 
     def _run(self):
         idx = 0
-        s = self.session
+        s, b = self.session, self.backend
         while True:
             with self._lock:
                 if self._goto is not None:
@@ -148,7 +158,7 @@ class Player:
                 idx += 1
                 continue
             play_file = path
-            if seek > 0.05:
+            if not b.native and seek > 0.05:      # old trick: trimmed WAV
                 play_file = s.make_tail(path, speed, seek)
                 if play_file is None:             # nothing left of this part
                     self._set_seek(0.0)
@@ -161,11 +171,15 @@ class Player:
                     if self._interrupted():
                         break
                     if not self.paused:
+                        spd = s.speed if b.native else 1.0
+                        sk = seek if b.native else 0.0
                         proc = self._proc = subprocess.Popen(
-                            [*self.cmd, str(play_file)],
+                            b.cmd(play_file, spd, sk),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        self._cur_raw_pos, self._cur_speed = seek, speed
+                        self._cur_raw_pos = seek
+                        self._cur_speed = s.speed if b.native else speed
                         self._acc, self._since = 0.0, time.monotonic()
+                        self._ipc_paused = False
                 if proc is None:
                     time.sleep(0.05)
             if proc is None:
