@@ -27,8 +27,8 @@ def markdown_to_text(text: str) -> str:
     text = _FENCE.sub(code_block_replacer, text)
     text = _UNTERMINATED.sub(code_block_replacer, text)
     
-    text = re.sub(r"^\s{0,3}(?:(?:[-*_]\s*){3,}|={2,})\s*$", "", text, flags=re.MULTILINE)  # hr / setext
-    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.MULTILINE)     # headings
+    text = re.sub(r"^[ \t]{0,3}(?:(?:[-*_]\s*){3,}|={2,})[ \t]*$", "", text, flags=re.MULTILINE)   # hr / setext
+    text = re.sub(r"^[ \t]{0,3}#{1,6}[ \t]*", "", text, flags=re.MULTILINE)   # headings   
     text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)                 # images -> alt text
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)                  # links -> label
     text = re.sub(r"\[([^\]]+)\]\[[^\]]*\]", r"\1", text)                 # reference links
